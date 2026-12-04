@@ -98,22 +98,30 @@ function draw(){
   }
 }
 
+function fromCompact(d){ return d.ways.map(w=>({tags:w.t,geometry:w.g.map(p=>({lat:p[0],lon:p[1]}))})); }
 async function load(){
-  const cached = localStorage.getItem('nsbWays_v1');
-  if(cached){ try{ ways=JSON.parse(cached); draw(); }catch(e){} }
-  if(!ways.length) status("Loading New Smyrna Beach roads…");
+  status("Loading New Smyrna Beach roads…");
+  // 1) Road data bundled with the app (refreshed from OpenStreetMap by GitHub)
+  try{
+    const r=await fetch("data/roads.json",{cache:"no-cache"});
+    if(r.ok){ const d=await r.json(); ways=fromCompact(d); if(ways.length){ status(""); draw(); return; } }
+  }catch(e){ console.warn("Bundled data failed",e); }
+  // 2) Last copy saved on this phone
+  try{ const c=localStorage.getItem('nsbWays_v2'); if(c){ ways=JSON.parse(c); status(""); draw(); return; } }catch(e){}
+  // 3) Live from OpenStreetMap
   const q=`[out:json][timeout:60];way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street)$"](${AREA.join(',')});out tags geom;`;
   for(const ep of ENDPOINTS){
     try{
-      const r=await fetch(ep,{method:"POST",body:"data="+encodeURIComponent(q),headers:{"Content-Type":"application/x-www-form-urlencoded"}});
+      const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),45000);
+      const r=await fetch(ep+"?data="+encodeURIComponent(q),{signal:ctl.signal}); clearTimeout(tm);
       if(!r.ok) throw new Error(r.status);
       const j=await r.json();
       ways=j.elements.filter(e=>e.type==="way"&&e.geometry).map(e=>({tags:e.tags||{},geometry:e.geometry}));
-      try{ localStorage.setItem('nsbWays_v1',JSON.stringify(ways)); }catch(e){}
+      try{ localStorage.setItem('nsbWays_v2',JSON.stringify(ways)); }catch(e){}
       status(""); draw(); return;
     }catch(e){ console.warn("Overpass failed",ep,e); }
   }
-  status(ways.length?"":"Couldn't load road data. Check your connection and reload.");
+  status("Couldn't load road data. Check your connection and reload.");
 }
 
 document.getElementById('bLSV').onclick=()=>{mode="LSV";document.getElementById("bLSV").classList.add('on');document.getElementById("bGC").classList.remove('on');draw();};

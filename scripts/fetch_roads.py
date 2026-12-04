@@ -1,5 +1,5 @@
 """Download New Smyrna Beach area roads from OpenStreetMap (Overpass API) and save a compact data/roads.json."""
-import json, sys, time, urllib.parse, urllib.request
+import json, os, sys, time, urllib.parse, urllib.request
 
 AREA = "28.97,-81.00,29.08,-80.86"  # south,west,north,east
 HW = "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street"
@@ -13,7 +13,7 @@ KEEP = ("name", "highway", "maxspeed", "ref")
 
 def fetch():
     body = urllib.parse.urlencode({"data": QUERY}).encode()
-    for attempt in range(3):
+    for attempt in range(6):
         for ep in ENDPOINTS:
             try:
                 req = urllib.request.Request(ep, data=body, headers={"User-Agent": "cart-roads-data-builder/1.0 (github.com/texaslhf/cart-roads)"})
@@ -38,6 +38,7 @@ if __name__ == "__main__":
     ways = compact(raw)
     if len(ways) < 500:
         sys.exit(f"Only {len(ways)} roads returned, refusing to overwrite data")
+    os.makedirs("data", exist_ok=True)
     with open("data/roads.json", "w") as f:
         json.dump({"updated": time.strftime("%Y-%m-%d"), "area": AREA, "ways": ways}, f, separators=(",", ":"))
     print(f"Saved {len(ways)} roads, {sum(1 for w in ways if 'maxspeed' in w['t'])} with speed limits")

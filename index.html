@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b6e4f">
+<title>CartRoads NSB (prototype)</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+  #map{position:absolute;inset:0;}
+  .top{position:absolute;top:env(safe-area-inset-top,0);left:0;right:0;z-index:1000;padding:10px;pointer-events:none;}
+  .card{background:#fff;border-radius:14px;box-shadow:0 2px 12px rgba(0,0,0,.25);padding:10px 12px;pointer-events:auto;}
+  .title{font-weight:700;font-size:16px;margin-bottom:8px;color:#0b6e4f}
+  .seg{display:flex;background:#eef2f0;border-radius:10px;padding:3px;}
+  .seg button{flex:1;border:0;background:transparent;padding:10px 6px;font-size:15px;font-weight:600;border-radius:8px;color:#333}
+  .seg button.on{background:#0b6e4f;color:#fff}
+  #banner{margin-top:8px;font-size:13px;line-height:1.35;color:#333}
+  #banner.warn{background:#fff4e5;border-left:4px solid #e67e22;padding:8px;border-radius:6px}
+  .bottom{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);left:10px;right:10px;z-index:1000;display:flex;gap:8px;align-items:flex-end;pointer-events:none}
+  .legend{flex:1;font-size:12px;line-height:1.6}
+  .legend i{display:inline-block;width:22px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
+  .fab{pointer-events:auto;width:52px;height:52px;border-radius:26px;border:0;background:#0b6e4f;color:#fff;font-size:22px;box-shadow:0 2px 10px rgba(0,0,0,.3)}
+  #status{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1001;background:rgba(0,0,0,.75);color:#fff;padding:12px 16px;border-radius:10px;font-size:14px;display:none;max-width:80%;text-align:center}
+  .leaflet-popup-content{font-size:14px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="top"><div class="card">
+  <div class="title">🛺 CartRoads · New Smyrna Beach <span style="font-weight:400;color:#999;font-size:12px">prototype</span></div>
+  <div class="seg">
+    <button id="bLSV" class="on">Street‑legal cart (LSV)</button>
+    <button id="bGC">Golf cart</button>
+  </div>
+  <div id="banner"></div>
+</div></div>
+<div class="bottom">
+  <div class="card legend" id="legend"></div>
+  <button class="fab" id="locate" title="Show my location">📍</button>
+</div>
+<div id="status"></div>
+<script>
+// ---------- Settings ----------
+const AREA = [28.97,-81.00,29.08,-80.86];          // south,west,north,east around NSB
+const CAUSEWAY_AREA = [29.030,-80.935,29.055,-80.885];
+const ENDPOINTS = ["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.private.coffee/api/interpreter"];
+const COLORS = {legal:"#1e9e4a", likely:"#7cc96b", unknown:"#f0a020", no:"#d63031", route:"#2563eb", gray:"#9aa0a6"};
+
+const map = L.map('map',{zoomControl:false}).setView([29.026,-80.927],13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+let ways = [], mode = "LSV";
+
+function status(t){const s=document.getElementById('status'); s.textContent=t||''; s.style.display=t?'block':'none';}
+function mph(v){ if(!v) return null; const m=String(v).match(/(\d+)/); if(!m) return null; let n=+m[1]; if(/km/.test(v)) n=Math.round(n*0.621); return n; }
+function inBox(w,b){ const g=w.geometry; return g.some(p=>p.lat>=b[0]&&p.lat<=b[2]&&p.lon>=b[1]&&p.lon<=b[3]); }
+const ROUTE_NAMES = /^(Quay Assisi|Barracuda (Boulevard|Blvd)|De ?[Ss]oto (Drive|Dr))$/;
+
+// ---------- LSV rules (Florida Statute 316.2122) ----------
+function classifyLSV(w){
+  const t=w.tags, hw=t.highway, s=mph(t.maxspeed), name=t.name||"Unnamed road";
+  if(t.name && ROUTE_NAMES.test(t.name) && inBox(w,CAUSEWAY_AREA))
+    return {c:"route", txt:`<b>${name}</b><br>Part of the city's authorized North Causeway LSV route (Riverside Dr → Quay Assisi → Barracuda Blvd → Desoto Dr / Flagler Ave).`};
+  if(hw==="motorway"||hw==="motorway_link") return {c:"no",txt:`<b>${name}</b><br>Interstate/expressway. Not allowed.`};
+  if(s!==null) return s<=35
+    ? {c:"legal",txt:`<b>${name}</b><br>Posted ${s} mph. LSVs allowed (35 mph or less).`}
+    : {c:"no",txt:`<b>${name}</b><br>Posted ${s} mph. LSVs not allowed to drive along it. You may cross it at an intersection.`};
+  if(["residential","living_street","unclassified","service"].includes(hw))
+    return {c:"likely",txt:`<b>${name}</b><br>Neighborhood street, no speed sign in our data. Florida's default in town is 30 mph, so most likely OK. Check the posted sign.`};
+  if(["trunk","primary","trunk_link","primary_link"].includes(hw))
+    return {c:"no",txt:`<b>${name}</b><br>Major highway with no speed data. Treat as not allowed (usually over 35 mph).`};
+  return {c:"unknown",txt:`<b>${name}</b><br>Speed limit unknown. Check the posted sign before driving it.`};
+}
+
+function draw(){
+  layer.clearLayers();
+  const banner=document.getElementById('banner'), legend=document.getElementById('legend');
+  if(mode==="LSV"){
+    banner.className=""; banner.innerHTML="Green roads are posted 35 mph or less. Blue is the city's North Causeway LSV route. Tap any road for details.";
+    legend.innerHTML=`<div><i style="background:${COLORS.legal}"></i>Allowed (posted ≤35)</div>
+      <div><i style="background:${COLORS.likely}"></i>Likely allowed (no sign data)</div>
+      <div><i style="background:${COLORS.route}"></i>Causeway LSV route</div>
+      <div><i style="background:${COLORS.unknown}"></i>Unknown, check signs</div>
+      <div><i style="background:${COLORS.no}"></i>Not allowed (cross only)</div>`;
+    const order={no:0,unknown:1,likely:2,legal:3,route:4};
+    ways.map(w=>({w,r:classifyLSV(w)})).sort((a,b)=>order[a.r.c]-order[b.r.c]).forEach(({w,r})=>{
+      const big = r.c==="route"||r.c==="legal"||r.c==="no";
+      L.polyline(w.geometry.map(p=>[p.lat,p.lon]),{color:COLORS[r.c],weight:r.c==="route"?7:(big?4:3),opacity:.9,dashArray:r.c==="likely"?"6 5":null})
+        .bindPopup(r.txt).addTo(layer);
+    });
+  } else {
+    banner.className="warn"; banner.innerHTML="<b>No New Smyrna Beach streets are designated for plain golf carts.</b> To drive on city roads you need a street‑legal, plated LSV (lights, turn signals, mirrors, seat belts, VIN, insurance). Plain carts are for private property, golf courses, and communities that allow them.";
+    legend.innerHTML=`<div><i style="background:${COLORS.gray}"></i>Public road: plain golf carts not allowed</div><div style="color:#666">Designated cart streets will show here in towns that have them.</div>`;
+    ways.forEach(w=>L.polyline(w.geometry.map(p=>[p.lat,p.lon]),{color:COLORS.gray,weight:2,opacity:.6}).bindPopup(`<b>${w.tags.name||"Road"}</b><br>Not designated for plain golf carts.`).addTo(layer));
+  }
+}
+
+async function load(){
+  const cached = localStorage.getItem('nsbWays_v1');
+  if(cached){ try{ ways=JSON.parse(cached); draw(); }catch(e){} }
+  if(!ways.length) status("Loading New Smyrna Beach roads…");
+  const q=`[out:json][timeout:60];way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street)$"](${AREA.join(',')});out tags geom;`;
+  for(const ep of ENDPOINTS){
+    try{
+      const r=await fetch(ep,{method:"POST",body:"data="+encodeURIComponent(q),headers:{"Content-Type":"application/x-www-form-urlencoded"}});
+      if(!r.ok) throw new Error(r.status);
+      const j=await r.json();
+      ways=j.elements.filter(e=>e.type==="way"&&e.geometry).map(e=>({tags:e.tags||{},geometry:e.geometry}));
+      try{ localStorage.setItem('nsbWays_v1',JSON.stringify(ways)); }catch(e){}
+      status(""); draw(); return;
+    }catch(e){ console.warn("Overpass failed",ep,e); }
+  }
+  status(ways.length?"":"Couldn't load road data. Check your connection and reload.");
+}
+
+document.getElementById('bLSV').onclick=()=>{mode="LSV";document.getElementById("bLSV").classList.add('on');document.getElementById("bGC").classList.remove('on');draw();};
+document.getElementById('bGC').onclick=()=>{mode="GC";document.getElementById("bGC").classList.add('on');document.getElementById("bLSV").classList.remove('on');draw();};
+let me=null;
+document.getElementById('locate').onclick=()=>{
+  if(!navigator.geolocation) return alert("Location not available on this device.");
+  navigator.geolocation.watchPosition(p=>{
+    const ll=[p.coords.latitude,p.coords.longitude];
+    if(!me){ me=L.circleMarker(ll,{radius:9,color:"#fff",weight:3,fillColor:"#2563eb",fillOpacity:1}).addTo(map); map.setView(ll,16); }
+    else me.setLatLng(ll);
+  },()=>status("Location permission denied."),{enableHighAccuracy:true});
+};
+load();
+</script>
+</body>
+</html>

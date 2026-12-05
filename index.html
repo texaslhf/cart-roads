@@ -39,6 +39,7 @@
 </div></div>
 <div class="bottom">
   <div class="card legend" id="legend"></div>
+  <button class="fab" id="report" title="Report a road" style="background:#b42318">🚩</button>
   <button class="fab" id="locate" title="Show my location">📍</button>
 </div>
 <div id="status"></div>
@@ -47,8 +48,19 @@
 const AREA = [28.97,-81.00,29.08,-80.86];          // south,west,north,east around NSB
 const CAUSEWAY_AREA = [29.030,-80.935,29.055,-80.885];
 const ENDPOINTS = ["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.private.coffee/api/interpreter"];
+const REPORT_EMAIL = "Lbcoach@gmail.com";
+function reportHref(name, lat, lon, shown){
+  const subj = `CartRoads report: ${name}`;
+  const body = `Road: ${name}\nMap shows: ${shown}\nLocation: ${lat.toFixed(5)}, ${lon.toFixed(5)}\nhttps://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lon.toFixed(5)}#map=18/${lat.toFixed(5)}/${lon.toFixed(5)}\n\nWhat's wrong? (posted speed limit, cart rule, sign you saw):\n\n`;
+  return `mailto:${REPORT_EMAIL}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`;
+}
+function reportLink(w, shown){
+  const m = w.geometry[Math.floor(w.geometry.length/2)];
+  return `<br><a href="${reportHref(w.tags.name||"Unnamed road", m.lat, m.lon, shown)}" style="display:inline-block;margin-top:8px;padding:6px 10px;background:#fdecea;color:#b42318;border-radius:8px;text-decoration:none;font-weight:600">🚩 Report this road</a>`;
+}
 const COLORS = {legal:"#1e9e4a", likely:"#7cc96b", unknown:"#f0a020", no:"#d63031", route:"#2563eb", gray:"#9aa0a6"};
 
+const LABELS = {legal:"Allowed (posted 35 or less)", likely:"Likely allowed (no sign data)", route:"Causeway LSV route", unknown:"Unknown, check signs", no:"Not allowed"};
 const map = L.map('map',{zoomControl:false}).setView([29.026,-80.927],13);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
 const layer = L.layerGroup().addTo(map);
@@ -89,12 +101,12 @@ function draw(){
     ways.map(w=>({w,r:classifyLSV(w)})).sort((a,b)=>order[a.r.c]-order[b.r.c]).forEach(({w,r})=>{
       const big = r.c==="route"||r.c==="legal"||r.c==="no";
       L.polyline(w.geometry.map(p=>[p.lat,p.lon]),{color:COLORS[r.c],weight:r.c==="route"?7:(big?4:3),opacity:.9,dashArray:r.c==="likely"?"6 5":null})
-        .bindPopup(r.txt).addTo(layer);
+        .bindPopup(r.txt+reportLink(w, LABELS[r.c])).addTo(layer);
     });
   } else {
     banner.className="warn"; banner.innerHTML="<b>No New Smyrna Beach streets are designated for plain golf carts.</b> To drive on city roads you need a street‑legal, plated LSV (lights, turn signals, mirrors, seat belts, VIN, insurance). Plain carts are for private property, golf courses, and communities that allow them.";
     legend.innerHTML=`<div><i style="background:${COLORS.gray}"></i>Public road: plain golf carts not allowed</div><div style="color:#666">Designated cart streets will show here in towns that have them.</div>`;
-    ways.forEach(w=>L.polyline(w.geometry.map(p=>[p.lat,p.lon]),{color:COLORS.gray,weight:2,opacity:.6}).bindPopup(`<b>${w.tags.name||"Road"}</b><br>Not designated for plain golf carts.`).addTo(layer));
+    ways.forEach(w=>L.polyline(w.geometry.map(p=>[p.lat,p.lon]),{color:COLORS.gray,weight:2,opacity:.6}).bindPopup(`<b>${w.tags.name||"Road"}</b><br>Not designated for plain golf carts.`+reportLink(w,"Golf cart mode: not designated")).addTo(layer));
   }
 }
 
@@ -134,6 +146,10 @@ document.getElementById('locate').onclick=()=>{
     if(!me){ me=L.circleMarker(ll,{radius:9,color:"#fff",weight:3,fillColor:"#2563eb",fillOpacity:1}).addTo(map); map.setView(ll,16); }
     else me.setLatLng(ll);
   },()=>status("Location permission denied."),{enableHighAccuracy:true});
+};
+document.getElementById('report').onclick=()=>{
+  const c = me ? me.getLatLng() : map.getCenter();
+  location.href = reportHref("Road near this spot", c.lat, c.lng, "(tap a road first to report a specific one)");
 };
 load();
 </script>
